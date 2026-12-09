@@ -1,6 +1,7 @@
 import { el } from "../utils/dom";
 import { EmptyState, ErrorState, LoadingState } from "../components/primitives";
-import { prettyJson, extractArray } from "../utils/formatters";
+import { extractArray } from "../utils/formatters";
+import { displayScalar, recordFields, recordModal, sortByCreatedNewest } from "../components/RecordDetail";
 import { vehiclesApi } from "../api/vehicles.api";
 import { isApiError } from "../types/api";
 import type { Vehicle, VehicleCreatePayload } from "../types/vehicle";
@@ -14,6 +15,9 @@ interface VehiclePageState {
   notice: string | null;
   vehicles: Vehicle[];
   selected: Vehicle | null;
+  detailOpen: boolean;
+  detailLoading: boolean;
+  createOpen: boolean;
   selectedId: string;
   loaded: boolean;
   form: VehicleCreatePayload;
@@ -27,6 +31,9 @@ export const vehicleView: VehiclePageState = {
   notice: null,
   vehicles: [],
   selected: null,
+  detailOpen: false,
+  detailLoading: false,
+  createOpen: false,
   selectedId: "",
   loaded: false,
   form: { ...VEHICLE_CREATE_EXAMPLE },
@@ -54,10 +61,16 @@ function unwrapVehicle(payload: unknown): Vehicle | null {
 function unwrapVehicles(payload: unknown): Vehicle[] {
   const fromList = extractArray<Vehicle>(payload);
   if (fromList.length) {
-    return fromList;
+    return sortByCreatedNewest(fromList);
   }
   const one = unwrapVehicle(payload);
   return one ? [one] : [];
+}
+
+function rememberVehicle(next: Vehicle): void {
+  const id = vehicleId(next);
+  const rest = vehicleView.vehicles.filter((item) => vehicleId(item) !== id);
+  vehicleView.vehicles = sortByCreatedNewest([next, ...rest]);
 }
 
 function vehicleId(vehicle: Vehicle): string {
@@ -101,25 +114,24 @@ function fetchVehicle(id: string, onDone: () => void): void {
     return;
   }
   vehicleView.selectedId = id;
+  vehicleView.detailOpen = true;
+  vehicleView.detailLoading = true;
+  vehicleView.selected = vehicleView.vehicles.find((item) => vehicleId(item) === id) ?? vehicleView.selected;
+  onDone();
   vehiclesApi
     .getById(id)
     .then((response) => {
       const next = unwrapVehicle(response.data);
+      vehicleView.detailLoading = false;
       vehicleView.selected = next;
-      vehicleView.notice = next ? "Vehicle fetched successfully." : "GET /vehicle/:vehicleId returned no vehicle.";
+      vehicleView.notice = next ? null : "GET /vehicle/:vehicleId returned no vehicle.";
       if (next) {
-        const existing = vehicleView.vehicles.find((item) => vehicleId(item) === vehicleId(next));
-        if (!existing) {
-          vehicleView.vehicles = [next, ...vehicleView.vehicles];
-        } else {
-          vehicleView.vehicles = vehicleView.vehicles.map((item) =>
-            vehicleId(item) === vehicleId(next) ? next : item,
-          );
-        }
+        rememberVehicle(next);
       }
       onDone();
     })
     .catch((error: unknown) => {
+      vehicleView.detailLoading = false;
       vehicleView.selected = null;
       vehicleView.notice = errorMessage(error, "Unable to fetch vehicle.");
       onDone();
@@ -139,11 +151,13 @@ function createVehicle(onDone: () => void): void {
     .then((response) => {
       const created = unwrapVehicle(response.data);
       vehicleView.creating = false;
+      vehicleView.createOpen = false;
       vehicleView.notice = created ? "Vehicle registered successfully." : "Vehicle created.";
       if (created) {
         vehicleView.selected = created;
         vehicleView.selectedId = vehicleId(created);
-        vehicleView.vehicles = [created, ...vehicleView.vehicles.filter((item) => vehicleId(item) !== vehicleId(created))];
+        vehicleView.detailOpen = true;
+        rememberVehicle(created);
       }
       onDone();
     })
@@ -174,9 +188,8 @@ function verifyVehicle(id: string, approved: boolean, onDone: () => void): void 
         ? "Vehicle approved. Showing GET /vehicle/:vehicleId."
         : "Vehicle rejected. Showing GET /vehicle/:vehicleId.";
       if (next) {
-        vehicleView.vehicles = vehicleView.vehicles.map((item) =>
-          vehicleId(item) === vehicleId(next) ? next : item,
-        );
+        vehicleView.detailOpen = true;
+        rememberVehicle(next);
       }
       onDone();
     })
@@ -213,6 +226,12 @@ function field(
 export function VehiclesPage(onDone: () => void): HTMLElement {
   const refresh = el("button", { class: "btn", type: "button" }, "Refresh");
   refresh.addEventListener("click", () => loadVehicles(onDone));
+  const openCreate = el("button", { class: "btn btn-primary", type: "button" }, "Create vehicle");
+  openCreate.addEventListener("click", () => {
+    vehicleView.createOpen = true;
+    vehicleView.detailOpen = false;
+    onDone();
+  });
 
   const lookup = el("input", {
     class: "input",
@@ -224,10 +243,16 @@ export function VehiclesPage(onDone: () => void): HTMLElement {
   lookup.addEventListener("input", () => {
     vehicleView.selectedId = lookup.value.trim();
   });
+  const verified = String(vehicleView.selected?.status ?? "").toUpperCase() === "VERIFIED";
   const getButton = el("button", { class: "btn btn-primary", type: "button" }, "Get vehicle");
   getButton.addEventListener("click", () => fetchVehicle(vehicleView.selectedId, onDone));
-  const approveButton = el("button", { class: "btn btn-primary", type: "button", disabled: vehicleView.verifying ? true : undefined }, vehicleView.verifying ? "Updating..." : "Approve");
-  const rejectButton = el("button", { class: "btn", type: "button", disabled: vehicleView.verifying ? true : undefined }, "Reject");
+  const approveButton = el("button", {
+    class: "btn btn-primary",
+    type: "button",
+    disabled: vehicleView.verifying || verified ? true : undefined,
+    title: verified ? "Already verified" : "Approve vehicle",
+  }, vehicleView.verifying ? "Updating..." : "Approve");
+  const rejectButton = el("button", { class: "btn btn-danger", type: "button", disabled: vehicleView.verifying ? true : undefined }, "Reject");
   approveButton.addEventListener("click", () => verifyVehicle(vehicleView.selectedId, true, onDone));
   rejectButton.addEventListener("click", () => verifyVehicle(vehicleView.selectedId, false, onDone));
 
@@ -258,15 +283,17 @@ export function VehiclesPage(onDone: () => void): HTMLElement {
     : vehicleView.error
       ? ErrorState("Unable to load vehicles.", vehicleView.error, () => loadVehicles(onDone))
       : vehicleView.vehicles.length === 0
-        ? EmptyState("No vehicles found.", "GET /vehicle/list returned no records. Create one below or fetch by ID.")
+        ? EmptyState("No vehicles found.", "Create a vehicle from the button above, or fetch one by ID.")
         : el("div", { class: "resource-list" },
             ...vehicleView.vehicles.map((vehicle) => {
               const id = vehicleId(vehicle);
               const row = el("article", { class: "resource-row" },
-                el("button", { class: "btn", type: "button", style: "border:0;background:transparent;flex:1;text-align:left;min-height:44px;" },
-                  el("strong", {}, id || "Vehicle"),
+                el("button", { class: "text-btn", type: "button" },
+                  el("strong", {}, [vehicle.plateNumber, vehicle.make, vehicle.model].filter(Boolean).join(" ") || id || "Vehicle"),
                   el("div", { class: "muted" },
-                    [vehicle.make, vehicle.model, vehicle.plateNumber, vehicle.status].filter(Boolean).join(" · ") || "—",
+                    vehicle.status ?? "—",
+                    " · ",
+                    displayScalar("createdAt", vehicle.createdAt),
                   ),
                 ),
               );
@@ -278,14 +305,14 @@ export function VehiclesPage(onDone: () => void): HTMLElement {
             }),
           );
 
-  return el("div", { class: "page" },
+  const page = el("div", { class: "page" },
     el("section", { class: "panel" },
       el("div", { class: "panel-head" },
         el("div", {},
           el("h2", {}, "Vehicles"),
-          el("p", { class: "muted" }, `${vehicleView.vehicles.length} records · GET /vehicle/list`),
+          el("p", { class: "muted" }, `${vehicleView.vehicles.length} records · newest created first`),
         ),
-        refresh,
+        el("div", { class: "row-actions" }, refresh, openCreate),
       ),
       vehicleView.notice ? el("p", { class: "note" }, vehicleView.notice) : null,
       list,
@@ -301,18 +328,83 @@ export function VehiclesPage(onDone: () => void): HTMLElement {
         el("div", { class: "field" }, el("label", {}, "Vehicle ID"), lookup),
       ),
       el("div", { style: "display:flex;gap:8px;flex-wrap:wrap;margin-top:12px;" }, getButton, approveButton, rejectButton),
-      vehicleView.selected
-        ? el("pre", { class: "json" }, prettyJson(vehicleView.selected))
-        : el("p", { class: "muted" }, "Select a vehicle or fetch by ID."),
-    ),
-    el("section", { class: "panel" },
-      el("div", { class: "panel-head" },
-        el("div", {},
-          el("h2", {}, "Create Vehicle"),
-          el("p", { class: "muted" }, "POST /vehicle/create"),
-        ),
-      ),
-      form,
+      el("p", { class: "muted" }, "Select a vehicle to open its record. Approve stays off once it is verified."),
     ),
   );
+  if (vehicleView.createOpen) {
+    const cancel = el("button", { class: "btn", type: "button" }, "Cancel");
+    const closeCreate = (): void => {
+      vehicleView.createOpen = false;
+      onDone();
+    };
+    cancel.addEventListener("click", closeCreate);
+    const backdrop = el("div", {
+      class: "dialog-backdrop",
+      role: "dialog",
+      "aria-modal": "true",
+      "aria-labelledby": "create-vehicle-title",
+    },
+      el("div", { class: "dialog driver-modal" },
+        el("div", { class: "driver-modal-head" },
+          el("div", {},
+            el("h2", { id: "create-vehicle-title" }, "Create vehicle"),
+            el("p", { class: "muted", style: "margin:8px 0 0;" }, "Plate, insurance, and driver are saved together."),
+          ),
+          cancel,
+        ),
+        el("div", { class: "detail-body" }, form),
+      ),
+    );
+    backdrop.addEventListener("click", (event) => {
+      if (event.target === backdrop) {
+        closeCreate();
+      }
+    });
+    backdrop.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") {
+        closeCreate();
+      }
+    });
+    page.append(backdrop);
+  }
+  if (vehicleView.detailOpen && vehicleView.selected) {
+    const vehicle = vehicleView.selected;
+    const title = [vehicle.plateNumber, vehicle.make, vehicle.model].filter(Boolean).join(" ") || vehicleId(vehicle) || "Vehicle";
+    page.append(recordModal({
+      title,
+      titleId: "vehicle-detail-title",
+      chips: [vehicle.status, vehicle.vehicleType],
+      loading: vehicleView.detailLoading,
+      loadingLabel: "Loading vehicle...",
+      onClose: () => {
+        vehicleView.detailOpen = false;
+        onDone();
+      },
+      body: el("div", { class: "detail-body" },
+        el("div", { class: "detail-grid" },
+          ...recordFields(vehicle as Record<string, unknown>, [
+            "_id",
+            "status",
+            "vehicleType",
+            "driverId",
+            "make",
+            "model",
+            "year",
+            "color",
+            "plateNumber",
+            "registrationNumber",
+            "insuranceNumber",
+            "insuranceExpiryDate",
+            "seatingCapacity",
+            "verifiedAt",
+            "rejectedAt",
+            "rejectionReason",
+            "createdAt",
+            "updatedAt",
+          ]),
+        ),
+      ),
+    }));
+  }
+  return page;
 }

@@ -1,5 +1,5 @@
 import { el } from "../utils/dom";
-import { prettyJson } from "../utils/formatters";
+import { recordView } from "./RecordDetail";
 import { httpStatusLabel } from "../utils/status";
 import { formatMs } from "../utils/time";
 import type { ApiError, ApiResponse } from "../types/api";
@@ -17,7 +17,7 @@ export function ResponseViewer(response?: ApiResponse<unknown>, error?: ApiError
       el("div", { class: "banner error" }, code, " — ", error.message),
       error.requestId ? el("p", { class: "note" }, "Request ID: ", error.requestId) : null,
       error.durationMs !== undefined ? el("p", { class: "note" }, "Time: ", formatMs(error.durationMs)) : null,
-      el("pre", { class: "json" }, prettyJson(error.details ?? { message: error.message })),
+      recordView(error.details ?? { message: error.message }),
     );
   }
   if (!response) {
@@ -31,10 +31,10 @@ export function ResponseViewer(response?: ApiResponse<unknown>, error?: ApiError
     el(
       "p",
       {},
-      ok ? "✓ " : "× ",
+      ok ? "Success " : "Failed ",
       `${response.status} ${response.statusText || httpStatusLabel(response.status)} · ${formatMs(response.durationMs)}`,
     ),
     response.requestId ? el("p", { class: "note" }, "Request ID: ", response.requestId) : null,
-    el("pre", { class: "json" }, prettyJson(response.data)),
+    recordView(response.data),
   );
 }

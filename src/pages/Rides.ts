@@ -1,6 +1,6 @@
 import { el } from "../utils/dom";
 import { EmptyState, ErrorState, LoadingState } from "../components/primitives";
-import { prettyJson } from "../utils/formatters";
+import { displayScalar, geoFields, recordFields, recordModal, recordSections, sortByCreatedNewest, statusChip } from "../components/RecordDetail";
 import { ridesApi } from "../api/rides.api";
 import { isApiError } from "../types/api";
 import type { Ride, RideUserType } from "../types/ride";
@@ -15,6 +15,7 @@ interface RidePageState {
   active: Ride | null;
   activeNote: string | null;
   selected: Ride | null;
+  detailOpen: boolean;
   selectedLoading: boolean;
   selectedError: string | null;
   loaded: boolean;
@@ -30,6 +31,7 @@ export const rideView: RidePageState = {
   active: null,
   activeNote: null,
   selected: null,
+  detailOpen: false,
   selectedLoading: false,
   selectedError: null,
   loaded: false,
@@ -37,6 +39,35 @@ export const rideView: RidePageState = {
 
 function address(ride: Ride | null, key: "pickupLocation" | "dropoffLocation"): string {
   return ride?.[key]?.address ?? "—";
+}
+
+function fareAmount(ride: Ride): string {
+  return displayScalar("finalFare", ride.finalFare ?? ride.pricingSnapshot?.totalFare ?? null);
+}
+
+function rideRow(ride: Ride, onChange: () => void): HTMLTableRowElement {
+  const row = el("tr", {
+    tabindex: "0",
+    role: "button",
+    "aria-label": `${address(ride, "pickupLocation")} to ${address(ride, "dropoffLocation")}`,
+  },
+    el("td", {}, displayScalar("createdAt", ride.createdAt)),
+    el("td", {}, statusChip(ride.status)),
+    el("td", {}, address(ride, "pickupLocation")),
+    el("td", {}, address(ride, "dropoffLocation")),
+    el("td", {}, ride.riderId ?? "—"),
+    el("td", {}, ride.driverId ?? "—"),
+    el("td", {}, fareAmount(ride)),
+  ) as HTMLTableRowElement;
+  const open = (): void => openRide(ride, onChange);
+  row.addEventListener("click", open);
+  row.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      open();
+    }
+  });
+  return row;
 }
 
 function unwrapRide(payload: unknown): Ride | null {
@@ -66,7 +97,7 @@ export function loadRides(onDone: () => void): void {
   ])
     .then(([list, active]) => {
       const envelope = list.data;
-      rideView.rides = envelope.data?.rides ?? [];
+      rideView.rides = sortByCreatedNewest(envelope.data?.rides ?? []);
       rideView.total = envelope.data?.total ?? rideView.rides.length;
       if (active.status === 404) {
         rideView.active = null;
@@ -90,7 +121,65 @@ export function loadRides(onDone: () => void): void {
     });
 }
 
+const RIDE_HIDDEN = new Set([
+  "__v",
+  "password",
+  "authorizationToken",
+  "pickupLocation",
+  "dropoffLocation",
+  "pricingSnapshot",
+]);
+
+const RIDE_LEAD = [
+  "_id",
+  "status",
+  "riderId",
+  "driverId",
+  "vehicleId",
+  "finalFare",
+  "actualDistance",
+  "actualDuration",
+  "paymentId",
+  "promoId",
+  "cancellationReason",
+  "cancellationNote",
+  "requestedAt",
+  "acceptedAt",
+  "arrivedAt",
+  "startedAt",
+  "completedAt",
+  "cancelledAt",
+  "createdAt",
+  "updatedAt",
+];
+
+export function rideRecordBody(ride: Ride): HTMLElement {
+  return el("div", { class: "detail-body" },
+    el("div", { class: "detail-grid" },
+      ...recordFields(ride as Record<string, unknown>, RIDE_LEAD, RIDE_HIDDEN),
+      ...geoFields("Pickup", ride.pickupLocation),
+      ...geoFields("Dropoff", ride.dropoffLocation),
+    ),
+    ride.pricingSnapshot
+      ? recordSections("Fares", [ride.pricingSnapshot], "No fare breakdown on this ride.")
+      : recordSections("Fares", [], "No fare breakdown on this ride."),
+  );
+}
+
+export function openRide(ride: Ride, onDone: () => void): void {
+  rideView.selected = ride;
+  rideView.detailOpen = true;
+  rideView.selectedError = null;
+  const id = ride._id ?? ride.id ?? "";
+  if (!id) {
+    onDone();
+    return;
+  }
+  loadRideById(id, onDone);
+}
+
 export function loadRideById(rideId: string, onDone: () => void): void {
+  rideView.detailOpen = true;
   rideView.selectedLoading = true;
   rideView.selectedError = null;
   onDone();
@@ -127,64 +216,71 @@ export function RidesPage(onChange: () => void): HTMLElement {
   const refresh = el("button", { class: "btn", type: "button" }, "Refresh");
   refresh.addEventListener("click", () => loadRides(onChange));
 
+  const active = rideView.active
+    ? el("button", { class: "text-btn", type: "button" },
+        el("strong", {}, "Active ride"),
+        el("span", { class: "muted" }, ` ${address(rideView.active, "pickupLocation")} → ${address(rideView.active, "dropoffLocation")}`),
+      )
+    : el("p", { class: "muted" }, rideView.activeNote ?? "No active ride.");
+  if (rideView.active) {
+    active.addEventListener("click", () => openRide(rideView.active as Ride, onChange));
+  }
+
+  const table = el("div", { class: "table-wrap" },
+    el("table", { class: "data-table" },
+      el("thead", {},
+        el("tr", {},
+          el("th", {}, "Created"),
+          el("th", {}, "Status"),
+          el("th", {}, "Pickup"),
+          el("th", {}, "Dropoff"),
+          el("th", {}, "Rider"),
+          el("th", {}, "Driver"),
+          el("th", {}, "Fare"),
+        ),
+      ),
+      el("tbody", {}, ...rideView.rides.map((ride) => rideRow(ride, onChange))),
+    ),
+  );
+
   const body = rideView.loading
     ? LoadingState("Loading rides...")
     : rideView.error
       ? ErrorState("Unable to load rides.", rideView.error, () => loadRides(onChange))
       : rideView.rides.length === 0
         ? EmptyState("No rides found.", "GET /ride/list returned no trips.")
-        : el("div", { class: "resource-list" },
-            ...rideView.rides.map((ride) => {
-              const id = ride._id ?? "";
-              const row = el("button", { class: "resource-row", type: "button", style: "width:100%;text-align:left;" },
-                el("div", {},
-                  el("strong", {}, address(ride, "pickupLocation"), " → ", address(ride, "dropoffLocation")),
-                  el("div", { class: "muted" }, id, " · ", ride.status ?? ""),
-                ),
-              );
-              row.addEventListener("click", () => loadRideById(id, onChange));
-              return row;
-            }),
-          );
+        : table;
 
-  const activePanel = el("section", { class: "panel" },
-    el("div", { class: "panel-head" },
-      el("div", {},
-        el("h2", {}, "Get Active Ride"),
-        el("p", { class: "muted" }, "GET /ride/active"),
-      ),
-    ),
-    rideView.active
-      ? el("div", {},
-          el("p", {}, rideView.active.status ?? "", " · ", rideView.active._id ?? ""),
-          el("p", { class: "muted" }, address(rideView.active, "pickupLocation"), " → ", address(rideView.active, "dropoffLocation")),
-        )
-      : el("p", { class: "muted" }, rideView.activeNote ?? "No active ride."),
-  );
-
-  const detail = el("section", { class: "panel" },
-    el("div", { class: "panel-head" }, el("h2", {}, "Get Ride"), el("p", { class: "muted" }, "GET /ride/:rideId")),
-    rideView.selectedLoading
-      ? LoadingState("Loading ride...")
-      : rideView.selectedError
-        ? ErrorState("Unable to load ride.", rideView.selectedError)
-        : rideView.selected
-          ? el("pre", { class: "json" }, prettyJson(rideView.selected))
-          : el("p", { class: "muted" }, "Select a ride from the list, or Test Get Ride in the explorer. Sample id: ride_20c4314b-7c3f-4a51-bf1d-c562c9c9d7ff"),
-  );
-
-  return el("div", { class: "page" },
+  const page = el("div", { class: "page" },
     el("section", { class: "panel" },
       el("div", { class: "panel-head" },
         el("div", {},
           el("h2", {}, "All Rides"),
-          el("p", { class: "muted" }, `${rideView.total} records · GET /ride/list`),
+          el("p", { class: "muted" }, `${rideView.total} records · newest created first`),
         ),
-        el("div", { style: "display:flex;gap:8px;flex-wrap:wrap;" }, userType, refresh),
+        el("div", { class: "row-actions" }, userType, refresh),
       ),
+      active,
       body,
     ),
-    activePanel,
-    detail,
   );
+
+  if (rideView.detailOpen && rideView.selected) {
+    const ride = rideView.selected;
+    page.append(recordModal({
+      title: address(ride, "pickupLocation"),
+      titleId: "ride-detail-title",
+      chips: [ride.status],
+      loading: rideView.selectedLoading,
+      loadingLabel: "Loading ride...",
+      onClose: () => {
+        rideView.detailOpen = false;
+        onChange();
+      },
+      body: rideView.selectedError
+        ? ErrorState("Unable to load ride.", rideView.selectedError)
+        : rideRecordBody(ride),
+    }));
+  }
+  return page;
 }

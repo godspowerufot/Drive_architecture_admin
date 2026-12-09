@@ -1,9 +1,10 @@
 import { el } from "../utils/dom";
 import { EmptyState, ErrorState, LoadingState } from "../components/primitives";
+import { displayScalar, geoFields, recordFields, recordModal, recordSections, sortByCreatedNewest } from "../components/RecordDetail";
 import { ConfirmDialog } from "../components/ApiInspector";
-import { prettyJson, extractArray } from "../utils/formatters";
+import { extractArray } from "../utils/formatters";
 import { driversApi } from "../api/drivers.api";
-import { driverLabel, isWaiting, overviewView } from "./Overview";
+import { documentTypes, driverLabel, isVerified, overviewView } from "./Overview";
 import { vehiclesApi } from "../api/vehicles.api";
 import { isApiError } from "../types/api";
 import type { Driver, DriverAvailability } from "../types/driver";
@@ -12,10 +13,13 @@ import { store } from "../store/app.store";
 interface DriverPageState {
   loading: boolean;
   updating: string | null;
+  reviewAction: "approve" | "reject" | null;
   error: string | null;
   notice: string | null;
   drivers: Driver[];
   selected: Driver | null;
+  detailOpen: boolean;
+  detailLoading: boolean;
   vehicles: unknown[];
   loaded: boolean;
   confirmAllOnline: boolean;
@@ -25,10 +29,13 @@ interface DriverPageState {
 export const driverView: DriverPageState = {
   loading: false,
   updating: null,
+  reviewAction: null,
   error: null,
   notice: null,
   drivers: [],
   selected: null,
+  detailOpen: false,
+  detailLoading: false,
   vehicles: [],
   loaded: false,
   confirmAllOnline: false,
@@ -56,11 +63,12 @@ function unwrapDriver(payload: unknown): Driver | null {
 
 function unwrapDrivers(payload: unknown): Driver[] {
   const fromList = extractArray<Driver>(payload);
-  if (fromList.length) {
-    return fromList;
+  const drivers = fromList.length ? fromList : [];
+  if (drivers.length === 0) {
+    const one = unwrapDriver(payload);
+    return one ? [one] : [];
   }
-  const one = unwrapDriver(payload);
-  return one ? [one] : [];
+  return sortByCreatedNewest(drivers);
 }
 
 function driverId(driver: Driver): string {
@@ -120,24 +128,40 @@ async function refreshDriver(id: string): Promise<void> {
   }
 }
 
-async function approveListed(id: string, onDone: () => void): Promise<void> {
+async function reviewListed(id: string, approved: boolean, onDone: () => void): Promise<void> {
+  const driver = driverView.drivers.find((item) => driverId(item) === id);
   driverView.updating = id;
+  driverView.reviewAction = approved ? "approve" : "reject";
   driverView.error = null;
   onDone();
   try {
-    await driversApi.verify(id);
+    for (const documentType of driver ? documentTypes(driver) : ["VEHICLE_REGISTRATION"]) {
+      await driversApi.reviewDocument(id, documentType, approved);
+    }
     await refreshDriver(id);
     overviewView.loaded = false;
     const next = store.get().ridersEpoch + 1;
     driverView.epoch = next;
     store.patch({ ridersEpoch: next });
-    store.showToast({ tone: "success", message: "Rider approved." });
+    store.showToast({
+      tone: "success",
+      message: approved ? "Driver approved." : "Driver rejected.",
+    });
+    const updated = driverView.drivers.find((item) => driverId(item) === id);
+    if (updated) {
+      selectDriver(updated, onDone);
+    }
   } catch (error: unknown) {
-    const message = isApiError(error) ? error.message : "Unable to approve this rider.";
+    const message = isApiError(error)
+      ? error.message
+      : approved
+        ? "Unable to approve this driver."
+        : "Unable to reject this driver.";
     driverView.error = message;
     store.showToast({ tone: "danger", message });
   } finally {
     driverView.updating = null;
+    driverView.reviewAction = null;
     onDone();
   }
 }
@@ -156,6 +180,10 @@ export async function setAvailability(
     await refreshDriver(id);
     if (!silent) {
       store.showToast({ tone: "success", message: `Driver set ${availability}.` });
+      const updated = driverView.drivers.find((item) => driverId(item) === id);
+      if (updated) {
+        selectDriver(updated, onDone);
+      }
     }
   } catch (error: unknown) {
     const message = isApiError(error) ? error.message : "Unable to update driver availability.";
@@ -179,6 +207,8 @@ export async function setAllOnline(onDone: () => void): Promise<void> {
 function selectDriver(driver: Driver, onDone: () => void): void {
   const id = driverId(driver);
   driverView.selected = driver;
+  driverView.detailOpen = true;
+  driverView.detailLoading = true;
   driverView.vehicles = [];
   onDone();
   Promise.all([
@@ -190,7 +220,64 @@ function selectDriver(driver: Driver, onDone: () => void): void {
     }).catch(() => {
       driverView.vehicles = [];
     }),
-  ]).finally(onDone);
+  ]).finally(() => {
+    driverView.detailLoading = false;
+    onDone();
+  });
+}
+
+const DRIVER_HIDDEN = new Set(["__v", "password", "authorizationToken", "documents", "currentLocation"]);
+
+const DRIVER_LEAD = [
+  "_id",
+  "status",
+  "vehicleId",
+  "rating",
+  "availability",
+  "userId",
+  "name",
+  "email",
+  "licenseNumber",
+  "licenseExpiryDate",
+  "totalRides",
+  "acceptanceRate",
+  "cancellationRate",
+  "earningsToDate",
+  "backgroundCheckStatus",
+  "backgroundCheckCompletedAt",
+  "verifiedAt",
+  "deletedAt",
+  "locationUpdatedAt",
+  "createdAt",
+  "updatedAt",
+];
+
+function driverDetailModal(onDone: () => void): HTMLElement | null {
+  const driver = driverView.selected;
+  if (!driverView.detailOpen || !driver) {
+    return null;
+  }
+  const close = (): void => {
+    driverView.detailOpen = false;
+    onDone();
+  };
+  const record = driver as Record<string, unknown>;
+  return recordModal({
+    title: driverLabel(driver),
+    titleId: "driver-detail-title",
+    chips: [driver.status, typeof driver.availability === "string" ? driver.availability : undefined],
+    loading: driverView.detailLoading,
+    loadingLabel: "Loading driver details...",
+    onClose: close,
+    body: el("div", { class: "detail-body" },
+      el("div", { class: "detail-grid" },
+        ...recordFields(record, DRIVER_LEAD, DRIVER_HIDDEN),
+        ...geoFields("Location", driver.currentLocation),
+      ),
+      recordSections("Documents", driver.documents ?? [], "No documents on this driver."),
+      recordSections("Vehicles", driverView.vehicles, "No vehicle linked to this driver."),
+    ),
+  });
 }
 
 export function DriversPage(onDone: () => void): HTMLElement {
@@ -215,14 +302,29 @@ export function DriversPage(onDone: () => void): HTMLElement {
             ...driverView.drivers.map((driver) => {
               const id = driverId(driver);
               const busy = driverView.updating === id;
+              const verified = isVerified(driver);
               const approve = el("button", {
                 class: "btn btn-primary",
                 type: "button",
+                disabled: busy || verified ? true : undefined,
+                title: verified ? "Already verified" : "Approve driver",
+              }, busy && driverView.reviewAction === "approve" ? "Approving..." : "Approve");
+              const reject = el("button", {
+                class: "btn btn-danger",
+                type: "button",
                 disabled: busy ? true : undefined,
-              }, busy ? "Approving..." : "Approve");
+                title: "Reject driver",
+              }, busy && driverView.reviewAction === "reject" ? "Rejecting..." : "Reject");
               approve.addEventListener("click", (event) => {
                 event.stopPropagation();
-                void approveListed(id, onDone);
+                if (verified) {
+                  return;
+                }
+                void reviewListed(id, true, onDone);
+              });
+              reject.addEventListener("click", (event) => {
+                event.stopPropagation();
+                void reviewListed(id, false, onDone);
               });
               const online = el("button", {
                 class: "btn",
@@ -249,47 +351,34 @@ export function DriversPage(onDone: () => void): HTMLElement {
                     driver.status ?? "—",
                     " · ",
                     driver.availability ?? "—",
+                    " · ",
+                    displayScalar("createdAt", driver.createdAt),
                   ),
                 ),
-                el("div", { class: "queue-actions" }, isWaiting(driver) ? approve : null, online, offline),
+                el("div", { class: "queue-actions" }, approve, reject, online, offline),
               );
               row.querySelector("button")?.addEventListener("click", () => selectDriver(driver, onDone));
               return row;
             }),
           );
 
-  const detail = el("section", { class: "panel" },
-    el("div", { class: "panel-head" },
-      el("div", {},
-        el("h2", {}, "Get Single Driver"),
-        el("p", { class: "muted" }, "GET /driver/:id"),
-      ),
-    ),
-    driverView.selected
-      ? el("pre", { class: "json" }, prettyJson(driverView.selected))
-      : el("p", { class: "muted" }, "Select a driver to load GET /driver/:id."),
-    driverView.vehicles.length
-      ? el("div", {},
-          el("h3", {}, "Driver vehicles"),
-          el("pre", { class: "json" }, prettyJson(driverView.vehicles)),
-        )
-      : null,
-  );
-
   const page = el("div", { class: "page" },
     el("section", { class: "panel" },
       el("div", { class: "panel-head" },
         el("div", {},
           el("h2", {}, "Riders"),
-          el("p", { class: "muted" }, `${driverView.drivers.length} accounts · verify or set availability`),
+          el("p", { class: "muted" }, `${driverView.drivers.length} accounts · newest created first`),
         ),
         el("div", { style: "display:flex;gap:8px;flex-wrap:wrap;" }, allOnline, refresh),
       ),
       driverView.notice ? el("p", { class: "note" }, driverView.notice) : null,
       list,
     ),
-    detail,
   );
+  const modal = driverDetailModal(onDone);
+  if (modal) {
+    page.append(modal);
+  }
 
   if (driverView.confirmAllOnline) {
     page.append(

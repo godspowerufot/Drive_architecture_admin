@@ -227,7 +227,7 @@ export function FaresPage(onDone: () => void): HTMLElement {
       )
     : el("p", { class: "muted" }, "Choose a saved vehicle type, enter distance and wait time, then estimate.");
 
-  return el("div", { class: "page" },
+  return el("div", { class: "page fare-layout" },
     el("section", { class: "panel" },
       el("div", { class: "panel-head" },
         el("div", {},

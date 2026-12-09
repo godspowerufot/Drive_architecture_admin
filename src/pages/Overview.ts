@@ -8,6 +8,8 @@ import type { Driver } from "../types/driver";
 import type { Ride } from "../types/ride";
 import type { Vehicle } from "../types/vehicle";
 import { extractArray } from "../utils/formatters";
+import { displayScalar, recordModal, sortByCreatedNewest } from "../components/RecordDetail";
+import { rideRecordBody } from "./Rides";
 import { navigate, store } from "../store/app.store";
 
 interface OverviewState {
@@ -18,6 +20,7 @@ interface OverviewState {
   drivers: Driver[];
   rides: Ride[];
   vehicles: Vehicle[];
+  selectedRide: Ride | null;
   loaded: boolean;
   confirmApprove: boolean;
 }
@@ -30,6 +33,7 @@ export const overviewView: OverviewState = {
   drivers: [],
   rides: [],
   vehicles: [],
+  selectedRide: null,
   loaded: false,
   confirmApprove: false,
 };
@@ -55,9 +59,20 @@ export function driverLabel(driver: Driver): string {
   return driverId(driver) || "Rider";
 }
 
+export function isVerified(driver: Driver): boolean {
+  return String(driver.status ?? "").toUpperCase() === "VERIFIED";
+}
+
 export function isWaiting(driver: Driver): boolean {
   const status = String(driver.status ?? "").toUpperCase();
   return status === "PENDING_VERIFICATION" || status === "PENDING" || status === "UNVERIFIED";
+}
+
+export function documentTypes(driver: Driver): string[] {
+  const types = (driver.documents ?? [])
+    .map((document) => document.type?.trim())
+    .filter((type): type is string => Boolean(type));
+  return types.length > 0 ? [...new Set(types)] : ["VEHICLE_REGISTRATION"];
 }
 
 function errorText(error: unknown, fallback: string): string {
@@ -74,9 +89,9 @@ export function loadOverview(onDone: () => void): void {
     vehiclesApi.list({ page: "1", limit: "50" }),
   ])
     .then(([drivers, rides, vehicles]) => {
-      overviewView.drivers = unwrapDrivers(drivers.data);
-      overviewView.rides = rides.data.data?.rides ?? [];
-      overviewView.vehicles = extractArray<Vehicle>(vehicles.data);
+      overviewView.drivers = sortByCreatedNewest(unwrapDrivers(drivers.data));
+      overviewView.rides = sortByCreatedNewest(rides.data.data?.rides ?? []);
+      overviewView.vehicles = sortByCreatedNewest(extractArray<Vehicle>(vehicles.data));
       overviewView.notice = null;
     })
     .catch((error: unknown) => {
@@ -89,12 +104,16 @@ export function loadOverview(onDone: () => void): void {
     });
 }
 
-export async function approveRider(id: string, onDone: () => void): Promise<void> {
+export async function reviewRider(id: string, approved: boolean, onDone: () => void): Promise<void> {
   overviewView.approving = id;
   overviewView.confirmApprove = false;
   onDone();
   try {
-    await driversApi.verify(id);
+    const driver = overviewView.drivers.find((item) => driverId(item) === id);
+    const types = driver ? documentTypes(driver) : ["VEHICLE_REGISTRATION"];
+    for (const documentType of types) {
+      await driversApi.reviewDocument(id, documentType, approved);
+    }
     let fresh: Driver | undefined;
     try {
       const response = await driversApi.getById(id);
@@ -106,12 +125,16 @@ export async function approveRider(id: string, onDone: () => void): Promise<void
       if (driverId(driver) !== id) {
         return driver;
       }
-      return fresh ?? { ...driver, status: "VERIFIED", verifiedAt: new Date().toISOString() };
+      return fresh ?? {
+        ...driver,
+        status: approved ? "VERIFIED" : "REJECTED",
+        verifiedAt: approved ? new Date().toISOString() : driver.verifiedAt,
+      };
     });
     store.patch({ ridersEpoch: store.get().ridersEpoch + 1 });
-    store.showToast({ tone: "success", message: "Rider approved." });
+    store.showToast({ tone: "success", message: approved ? "Rider approved." : "Rider rejected." });
   } catch (error: unknown) {
-    const message = errorText(error, "Unable to approve this rider.");
+    const message = errorText(error, approved ? "Unable to approve this rider." : "Unable to reject this rider.");
     store.showToast({ tone: "danger", message });
   } finally {
     overviewView.approving = null;
@@ -124,7 +147,7 @@ async function approveWaiting(onDone: () => void): Promise<void> {
   for (const driver of waiting) {
     const id = driverId(driver);
     if (id) {
-      await approveRider(id, onDone);
+      await reviewRider(id, true, onDone);
     }
   }
 }
@@ -198,7 +221,7 @@ export function OverviewPage(onDone: () => void): HTMLElement {
     if (waiting.length === 1 && only) {
       const id = driverId(only);
       if (id) {
-        void approveRider(id, onDone);
+        void reviewRider(id, true, onDone);
       }
       return;
     }
@@ -227,15 +250,23 @@ export function OverviewPage(onDone: () => void): HTMLElement {
                 { class: "btn btn-primary", type: "button", disabled: busy ? true : undefined },
                 busy ? "Approving..." : "Approve",
               );
+              const reject = el(
+                "button",
+                { class: "btn btn-danger", type: "button", disabled: busy ? true : undefined },
+                busy ? "Updating..." : "Reject",
+              );
               button.addEventListener("click", () => {
-                void approveRider(id, onDone);
+                void reviewRider(id, true, onDone);
+              });
+              reject.addEventListener("click", () => {
+                void reviewRider(id, false, onDone);
               });
               return el("article", { class: "queue-row" },
                 el("div", {},
                   el("strong", {}, driverLabel(driver)),
-                  el("p", { class: "muted" }, driver.licenseNumber || id || "No license on file"),
+                  el("p", { class: "muted" }, displayScalar("createdAt", driver.createdAt)),
                 ),
-                el("div", { class: "queue-actions" }, statusChip(driver.status), button),
+                el("div", { class: "queue-actions" }, statusChip(driver.status), button, reject),
               );
             }),
           );
@@ -248,11 +279,16 @@ export function OverviewPage(onDone: () => void): HTMLElement {
         ...overviewView.rides.slice(0, 6).map((ride) => {
           const pickup = ride.pickupLocation?.address ?? "Pickup";
           const dropoff = ride.dropoffLocation?.address ?? "Dropoff";
+          const open = el("button", { class: "text-btn", type: "button" },
+            el("strong", {}, pickup),
+            el("p", { class: "muted" }, dropoff, " · ", displayScalar("createdAt", ride.createdAt)),
+          );
+          open.addEventListener("click", () => {
+            overviewView.selectedRide = ride;
+            onDone();
+          });
           return el("article", { class: "queue-row" },
-            el("div", {},
-              el("strong", {}, pickup),
-              el("p", { class: "muted" }, dropoff),
-            ),
+            open,
             statusChip(ride.status),
           );
         }),
@@ -284,7 +320,7 @@ export function OverviewPage(onDone: () => void): HTMLElement {
         el("div", { class: "panel-head" },
           el("div", {},
             el("h2", {}, "Latest rides"),
-            el("p", { class: "muted" }, `${overviewView.rides.length} on this page`),
+            el("p", { class: "muted" }, `${overviewView.rides.length} on this page · newest created first`),
           ),
           el("button", { class: "btn", type: "button", id: "open-rides" }, "Open rides"),
         ),
@@ -297,6 +333,21 @@ export function OverviewPage(onDone: () => void): HTMLElement {
 
   if (overviewView.confirmApprove) {
     page.append(confirmDialog(onDone));
+  }
+  if (overviewView.selectedRide) {
+    const ride = overviewView.selectedRide;
+    page.append(recordModal({
+      title: ride.pickupLocation?.address ?? "Ride",
+      titleId: "home-ride-title",
+      chips: [ride.status],
+      loading: false,
+      loadingLabel: "Loading ride...",
+      onClose: () => {
+        overviewView.selectedRide = null;
+        onDone();
+      },
+      body: rideRecordBody(ride),
+    }));
   }
   return page;
 }

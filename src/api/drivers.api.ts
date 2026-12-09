@@ -32,11 +32,11 @@ export const driversApi = {
       data,
     });
   },
-  verifyDocument(id: string, data?: Record<string, unknown>) {
+  reviewDocument(id: string, documentType: string, approved: boolean) {
     return request<unknown>({
       method: "PUT",
-      url: prefixedPath(`/driver/${id}/documents/verify`),
-      data,
+      url: prefixedPath(`/driver/${id}/document/verify`),
+      data: { documentType, approved },
     });
   },
   updateStatus(id: string, availability: DriverAvailability) {
@@ -44,14 +44,6 @@ export const driversApi = {
       method: "PUT",
       url: prefixedPath(`/driver/${id}/status`),
       data: { availability },
-      validateStatus: (status) => status === 204 || (status >= 200 && status < 300),
-    });
-  },
-  verify(id: string) {
-    return request<unknown>({
-      method: "PUT",
-      url: prefixedPath(`/driver/${id}/status`),
-      data: { status: "VERIFIED" },
       validateStatus: (status) => status === 204 || (status >= 200 && status < 300),
     });
   },

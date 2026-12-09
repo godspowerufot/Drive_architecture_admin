@@ -1,0 +1,93 @@
+@media (max-width: 1024px) {
+  .stats,
+  .metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .split {
+    grid-template-columns: 1fr;
+  }
+
+  .health-row,
+  .filters {
+    grid-template-columns: 1fr 1fr;
+  }
+}
+
+@media (max-width: 768px) {
+  .shell {
+    display: block;
+  }
+
+  .sidebar {
+    position: fixed;
+    inset: 0 auto 0 0;
+    width: min(var(--sidebar-width), 86vw);
+    z-index: 32;
+    transform: translateX(-110%);
+    transition: transform 180ms ease;
+    height: 100%;
+  }
+
+  .sidebar.open {
+    transform: translateX(0);
+  }
+
+  .menu-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .header {
+    padding: 10px 12px;
+    gap: 10px;
+  }
+
+  .header-copy h1 {
+    font-size: 16px;
+  }
+
+  .header-copy p {
+    display: none;
+  }
+
+  .page {
+    padding: 16px 12px 32px;
+  }
+
+  .stats,
+  .metrics,
+  .health-row,
+  .filters,
+  .split {
+    grid-template-columns: 1fr;
+  }
+
+  .page-intro h1,
+  .login-card h1 {
+    font-size: 28px;
+  }
+
+  .table-wrap {
+    display: none;
+  }
+
+  .endpoint-cards {
+    display: flex;
+  }
+
+  .drawer {
+    width: 100%;
+  }
+
+  .env-pill span.host {
+    display: none;
+  }
+}
+
+@media (max-width: 430px) {
+  .header-actions .conn-pill {
+    display: none;
+  }
+}

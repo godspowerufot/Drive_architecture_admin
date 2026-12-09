@@ -1,0 +1,36 @@
+:root {
+  --color-bg: #f3f2ee;
+  --color-surface: #ffffff;
+  --color-text: #1c1c1a;
+  --color-muted: #6d6c66;
+  --color-border: #e4e2db;
+  --color-border-subtle: #eeeae3;
+  --color-primary: #1c1c1a;
+  --color-primary-soft: #efece4;
+  --color-primary-hover: #000000;
+  --color-danger: #9f2d2d;
+  --color-danger-soft: #f8ecec;
+  --color-success: #1f6b45;
+  --color-success-soft: #e7f3ec;
+  --color-warning: #8a5a12;
+  --color-warning-soft: #f6efe2;
+  --color-get: #1d4ed8;
+  --color-post: #0f766e;
+  --color-put: #9a6700;
+  --color-delete: #9f2d2d;
+  --radius: 14px;
+  --radius-sm: 10px;
+  --shadow: none;
+  --sidebar-width: 220px;
+  --header-height: 60px;
+  --focus: 0 0 0 3px rgba(28, 28, 26, 0.16);
+  --font: "Instrument Sans", ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif;
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-5: 20px;
+  --space-6: 24px;
+  --space-8: 32px;
+  --touch: 44px;
+}

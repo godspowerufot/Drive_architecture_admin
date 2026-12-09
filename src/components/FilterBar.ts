@@ -24,7 +24,7 @@ export function FilterBar(options: {
 
   const method = el("select", { class: "select", "aria-label": "Filter by HTTP method" },
     el("option", { value: "all" }, "All Methods"),
-    ...["GET", "POST", "PUT", "DELETE"].map((item) => el("option", { value: item }, item)),
+    ...["GET", "POST", "PUT", "PATCH", "DELETE"].map((item) => el("option", { value: item }, item)),
   );
   method.value = options.method;
 

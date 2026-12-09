@@ -7,7 +7,7 @@ const NAV: Array<{ href: string; route: RouteName; label: string; group: "main" 
   { href: "/drivers", route: "drivers", label: "Riders", group: "main" },
   { href: "/vehicles", route: "vehicles", label: "Vehicles", group: "main" },
   { href: "/rides", route: "rides", label: "Rides", group: "main" },
-  { href: "/pricing", route: "pricing", label: "Pricing", group: "main" },
+  { href: "/pricing", route: "pricing", label: "Fares", group: "main" },
   { href: "/endpoints", route: "endpoints", label: "API", group: "system" },
   { href: "/health", route: "health", label: "Health", group: "system" },
   { href: "/settings", route: "settings", label: "Settings", group: "system" },

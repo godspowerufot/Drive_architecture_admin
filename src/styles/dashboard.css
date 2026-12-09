@@ -340,7 +340,8 @@ table.endpoints tbody tr:hover {
   background: #f0fdfa;
 }
 
-.method.PUT {
+.method.PUT,
+.method.PATCH {
   color: var(--color-put);
   background: var(--color-warning-soft);
 }
@@ -658,6 +659,27 @@ table.endpoints tbody tr:hover {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
   gap: 12px;
+}
+
+.fare-total {
+  margin: 16px 0 0;
+  font-size: 32px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.03em;
+}
+
+.fare-lines {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+  max-width: 520px;
+}
+
+.fare-lines div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  font-variant-numeric: tabular-nums;
 }
 
 .toast {

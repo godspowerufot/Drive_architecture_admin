@@ -125,7 +125,7 @@ export function ApiInspector(options: {
         el("h3", {}, "Request"),
         el("p", { class: "note" }, "Headers: Authorization is attached automatically when a session exists. Secrets are never shown."),
         fields,
-        bodyParam || endpoint.method === "POST" || endpoint.method === "PUT"
+        bodyParam || (endpoint.method !== "GET" && endpoint.method !== "DELETE")
           ? el("div", { class: "field" }, el("label", {}, "Body"), body)
           : null,
         send,

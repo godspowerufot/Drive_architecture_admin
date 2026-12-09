@@ -3,7 +3,6 @@ import { Sidebar } from "./components/Sidebar";
 import { Header } from "./components/Header";
 import { ApiInspector, ConfirmDialog } from "./components/ApiInspector";
 import { Explorer } from "./pages/Explorer";
-import { ResourcePage, loadResource } from "./pages/resources";
 import { EmptyState, ErrorState, LoadingState } from "./components/primitives";
 import { navigate, store, type RouteName } from "./store/app.store";
 import { environment } from "./config/environment";
@@ -11,25 +10,13 @@ import { storage } from "./utils/storage";
 import { authService } from "./services/auth.service";
 import { checkApiHealth } from "./services/health.service";
 import { checkSafeGetEndpoints, executeEndpoint, getEndpointById } from "./services/endpoint.service";
-import { pricingApi } from "./api/pricing.api";
 import { DriversPage, loadDrivers, driverView } from "./pages/Drivers";
+import { FaresPage, loadFares, fareView } from "./pages/Fares";
 import { OverviewPage, loadOverview, overviewView } from "./pages/Overview";
 import { VehiclesPage, loadVehicles, vehicleView } from "./pages/Vehicles";
 import { RidesPage, loadRides, rideView } from "./pages/Rides";
 import { isApiError, type ApiError, type ApiResponse } from "./types/api";
 import type { ExecuteInput } from "./services/endpoint.service";
-
-interface ResourceView<T> {
-  loading: boolean;
-  error: string | null;
-  items: T[];
-}
-
-const resources = {
-  drivers: { loading: false, error: null, items: [] } as ResourceView<Record<string, unknown>>,
-  pricing: { loading: false, error: null, items: [] } as ResourceView<Record<string, unknown>>,
-  rides: { loading: false, error: null, items: [] } as ResourceView<Record<string, unknown>>,
-};
 
 const inspectorCache: {
   sending: boolean;
@@ -225,24 +212,6 @@ function bindRefresh(page: HTMLElement): HTMLElement {
   return page;
 }
 
-function resourceItem(item: Record<string, unknown>, onDelete?: () => void): HTMLElement {
-  const pickup =
-    item.pickupLocation && typeof item.pickupLocation === "object"
-      ? (item.pickupLocation as { address?: string }).address
-      : undefined;
-  const title = String(pickup ?? item.name ?? item.email ?? item.plate ?? item._id ?? item.id ?? "Record");
-  const subtitle = String(item.status ?? item.email ?? item._id ?? item.id ?? "");
-  const row = el("div", { class: "resource-row" },
-    el("div", {}, el("strong", {}, title), el("div", { class: "muted" }, subtitle)),
-  );
-  if (onDelete) {
-    const button = el("button", { class: "btn btn-danger", type: "button" }, "Delete");
-    button.addEventListener("click", onDelete);
-    row.append(button);
-  }
-  return row;
-}
-
 function loadIfNeeded(route: RouteName): void {
   if (route === "overview" && !overviewView.loaded && !overviewView.loading) {
     loadOverview(render);
@@ -257,11 +226,8 @@ function loadIfNeeded(route: RouteName): void {
   if (route === "vehicles" && !vehicleView.loaded && !vehicleView.loading) {
     loadVehicles(render);
   }
-  if (route === "pricing" && !resources.pricing.loading && resources.pricing.items.length === 0 && !resources.pricing.error) {
-    loadResource(pricingApi.list, (next) => {
-      resources.pricing = next;
-      render();
-    });
+  if (route === "pricing" && !fareView.loaded && !fareView.loading) {
+    loadFares(render);
   }
   if (route === "rides" && !rideView.loaded && !rideView.loading) {
     loadRides(render);
@@ -291,24 +257,7 @@ function pageFor(route: RouteName): HTMLElement {
     case "vehicles":
       return VehiclesPage(render);
     case "pricing":
-      return ResourcePage({
-        title: "Pricing",
-        emptyTitle: "No pricing configs found.",
-        loadingMessage: "Loading pricing configs...",
-        errorTitle: "Unable to load pricing configs.",
-        ...resources.pricing,
-        onRetry: () => loadResource(pricingApi.list, (next) => {
-          resources.pricing = next;
-          render();
-        }),
-        renderItem: (item) => resourceItem(item, () => {
-          inspectorCache.pendingDestructive = {
-            id: "pricing.delete",
-            input: { pathParams: { id: String(item._id ?? item.id ?? "") }, query: {}, headers: {} },
-          };
-          render();
-        }),
-      });
+      return FaresPage(render);
     case "rides":
       return RidesPage(render);
     default:

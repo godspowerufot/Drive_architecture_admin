@@ -19,7 +19,7 @@ const TITLES: Record<RouteName, string> = {
   endpoints: "API",
   drivers: "Riders",
   vehicles: "Vehicles",
-  pricing: "Pricing",
+  pricing: "Fares",
   rides: "Rides",
   health: "Health",
   settings: "Settings",

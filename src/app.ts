@@ -99,7 +99,6 @@ function loginPage(): HTMLElement {
     autocomplete: "current-password",
     "aria-label": "Password",
   }) as HTMLInputElement;
-  const errorBox = el("div");
   const submit = el("button", { class: "btn btn-primary", type: "submit" }, "Sign in");
   const guest = el("button", { class: "btn", type: "button" }, "Open explorer without session");
   guest.addEventListener("click", () => {
@@ -115,7 +114,6 @@ function loginPage(): HTMLElement {
     el("div", { class: "field" }, el("label", { for: "baseUrl" }, "API base URL"), base),
     el("div", { class: "field" }, el("label", { for: "emailOrPhone" }, "Email or phone"), identifier),
     el("div", { class: "field" }, el("label", { for: "password" }, "Password"), password),
-    errorBox,
     submit,
     guest,
   );
@@ -125,7 +123,11 @@ function loginPage(): HTMLElement {
 
   form.addEventListener("submit", async (event) => {
     event.preventDefault();
-    errorBox.replaceChildren();
+    const emailOrPhone = identifier.value.trim();
+    if (!emailOrPhone || !password.value) {
+      store.showToast({ tone: "danger", message: "Sign-in failed. Enter your email or phone and password." });
+      return;
+    }
     submit.textContent = "Signing in...";
     submit.disabled = true;
     if (base.value.trim()) {
@@ -133,7 +135,7 @@ function loginPage(): HTMLElement {
     }
     try {
       const result = await authService.login({
-        emailOrPhone: identifier.value.trim(),
+        emailOrPhone,
         password: password.value,
       });
       store.patch({ authenticated: true, user: result.user });
@@ -143,8 +145,7 @@ function loginPage(): HTMLElement {
       const message = isApiError(error)
         ? error.message
         : "Unable to sign in. Confirm the API base URL and credentials.";
-      errorBox.append(ErrorState("Sign-in failed", message));
-      store.showToast({ tone: "danger", message: "Authentication failure." });
+      store.showToast({ tone: "danger", message: `Sign-in failed. ${message}` });
     } finally {
       submit.textContent = "Sign in";
       submit.disabled = false;
@@ -281,7 +282,10 @@ export function render(): void {
   if (!state.authenticated || state.route === "login") {
     root.append(loginPage());
     if (state.toast) {
-      root.append(el("div", { class: `toast ${state.toast.tone}`, role: "status" }, state.toast.message));
+      root.append(el("div", {
+        class: `toast ${state.toast.tone}`,
+        role: state.toast.tone === "danger" ? "alert" : "status",
+      }, state.toast.message));
     }
     return;
   }
@@ -342,7 +346,10 @@ export function render(): void {
   }
 
   if (state.toast) {
-    root.append(el("div", { class: `toast ${state.toast.tone}`, role: "status" }, state.toast.message));
+    root.append(el("div", {
+      class: `toast ${state.toast.tone}`,
+      role: state.toast.tone === "danger" ? "alert" : "status",
+    }, state.toast.message));
   }
 
   if (restore?.id) {
